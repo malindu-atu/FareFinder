@@ -1,8 +1,12 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import LocationInput from './components/LocationInput';
 import FareCard from './components/FareCard';
 import RouteMap from './components/RouteMap';
 import RouteInfo from './components/RouteInfo';
+import RecentSearches from './components/RecentSearches';
+import EmptyState from './components/EmptyState';
+import ErrorState from './components/ErrorState';
+import { useRecentSearches } from './hooks/useRecentSearches';
 import { fetchFares } from './services/api';
 
 export default function App() {
@@ -14,33 +18,45 @@ export default function App() {
   const [routeInfo, setRouteInfo] = useState(null);
   const [showMap, setShowMap] = useState(false);
 
+  const { searches, saveSearch } = useRecentSearches();
+
+  // Refs to imperatively set input values when loading a recent search
+  const pickupInputRef = useRef(null);
+  const dropoffInputRef = useRef(null);
+
   const handlePickupSelected = useCallback((place) => {
     setPickup(place);
     setFares(null);
+    setError(null);
     setRouteInfo(null);
   }, []);
 
   const handleDropoffSelected = useCallback((place) => {
     setDropoff(place);
     setFares(null);
+    setError(null);
     setRouteInfo(null);
     setShowMap(true);
   }, []);
 
-  const handleCompare = async () => {
-    if (!pickup || !dropoff) return;
+  const handleCompare = async (pickupOverride, dropoffOverride) => {
+    const p = pickupOverride || pickup;
+    const d = dropoffOverride || dropoff;
+    if (!p || !d) return;
+
     setLoading(true);
     setError(null);
     setFares(null);
 
     try {
       const data = await fetchFares({
-        pickupLat: pickup.lat,
-        pickupLng: pickup.lng,
-        dropLat: dropoff.lat,
-        dropLng: dropoff.lng
+        pickupLat: p.lat,
+        pickupLng: p.lng,
+        dropLat: d.lat,
+        dropLng: d.lng
       });
       setFares(data);
+      saveSearch(p, d);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -48,20 +64,35 @@ export default function App() {
     }
   };
 
-  const canCompare = pickup && dropoff && !loading;
+  // Load a recent or popular route instantly
+  const handleLoadRoute = useCallback((route) => {
+    setPickup(route.pickup);
+    setDropoff(route.dropoff);
+    setFares(null);
+    setError(null);
+    setRouteInfo(null);
+    setShowMap(true);
+    // Auto-trigger compare after a tick so state has updated
+    setTimeout(() => handleCompare(route.pickup, route.dropoff), 50);
+  }, []);
 
-  // Figure out which provider is cheaper based on lowest min_fare
+  const canCompare = pickup && dropoff && !loading;
+  const hasSearched = fares || loading || error;
+
+  // Determine cheaper provider
   const uberMin = fares?.uber?.data?.[0]?.min_fare ?? Infinity;
   const pickmeMin = fares?.pickme?.data?.[0]?.min_fare ?? Infinity;
-  const uberIsCheaper = uberMin < pickmeMin;
-  const pickmeIsCheaper = pickmeMin < uberMin;
+  const uberIsCheaper = uberMin !== Infinity && uberMin < pickmeMin;
+  const pickmeIsCheaper = pickmeMin !== Infinity && pickmeMin < uberMin;
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg)' }}>
 
-      {/* Header */}
-      <header className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between sticky top-0 z-10 backdrop-blur-sm"
-        style={{ background: 'rgba(10,10,10,0.85)' }}>
+      {/* ── Header ── */}
+      <header
+        className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between sticky top-0 z-20 backdrop-blur-sm"
+        style={{ background: 'rgba(10,10,10,0.9)' }}
+      >
         <div>
           <h1 className="font-display font-extrabold text-2xl tracking-tight">
             Fare<span style={{ color: 'var(--pickme)' }}>Finder</span>
@@ -74,12 +105,14 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main */}
+      {/* ── Main ── */}
       <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-8 flex flex-col gap-6">
 
         {/* Search Card */}
-        <div className="rounded-2xl border border-[var(--border)] p-5 flex flex-col gap-4"
-          style={{ background: 'var(--surface)' }}>
+        <div
+          className="rounded-2xl border border-[var(--border)] p-5 flex flex-col gap-4"
+          style={{ background: 'var(--surface)' }}
+        >
           <h2 className="font-display font-bold text-lg">Where are you going?</h2>
 
           <LocationInput
@@ -92,7 +125,9 @@ export default function App() {
 
           <div className="flex items-center gap-3">
             <div className="flex-1 h-px bg-[var(--border)]" />
-            <div className="w-7 h-7 rounded-full border border-[var(--border)] flex items-center justify-center text-xs text-[var(--muted)]">↕</div>
+            <div className="w-7 h-7 rounded-full border border-[var(--border)] flex items-center justify-center text-xs text-[var(--muted)]">
+              ↕
+            </div>
             <div className="flex-1 h-px bg-[var(--border)]" />
           </div>
 
@@ -105,7 +140,7 @@ export default function App() {
           />
 
           <button
-            onClick={handleCompare}
+            onClick={() => handleCompare()}
             disabled={!canCompare}
             className="w-full py-4 rounded-xl font-display font-bold text-base tracking-wide transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
             style={{
@@ -122,7 +157,12 @@ export default function App() {
           </button>
         </div>
 
-        {/* Route Map — shows as soon as dropoff is selected */}
+        {/* Recent Searches — only show when no active search */}
+        {!hasSearched && searches.length > 0 && (
+          <RecentSearches onSelect={handleLoadRoute} searches={searches} />
+        )}
+
+        {/* Route Map */}
         {showMap && pickup && dropoff && (
           <div className="flex flex-col gap-3 animate-fadeIn">
             <RouteMap
@@ -134,8 +174,13 @@ export default function App() {
           </div>
         )}
 
-        {/* Results */}
-        {(loading || fares) && (
+        {/* Error state */}
+        {error && !loading && (
+          <ErrorState error={error} onRetry={() => handleCompare()} />
+        )}
+
+        {/* Fare Results */}
+        {(loading || fares) && !error && (
           <div className="flex flex-col gap-4 animate-fadeIn">
             <div className="flex items-center justify-between">
               <h2 className="font-display font-bold text-lg">
@@ -149,7 +194,7 @@ export default function App() {
             </div>
 
             {/* Summary banner */}
-            {!loading && fares && (uberIsCheaper || pickmeIsCheaper) && (
+            {!loading && (uberIsCheaper || pickmeIsCheaper) && (
               <div
                 className="px-4 py-3 rounded-xl text-sm animate-fadeIn"
                 style={{
@@ -191,13 +236,14 @@ export default function App() {
           </div>
         )}
 
-        {error && (
-          <div className="text-center text-sm text-red-400 py-4 animate-fadeIn">{error}</div>
+        {/* Empty state — only on first load with no searches */}
+        {!hasSearched && searches.length === 0 && (
+          <EmptyState onPopularRoute={handleLoadRoute} />
         )}
 
       </main>
 
-      {/* Footer */}
+      {/* ── Footer ── */}
       <footer className="border-t border-[var(--border)] px-6 py-4 text-xs text-[var(--muted)] text-center">
         FareFinder · Prices are live estimates and may vary · Not affiliated with Uber or PickMe
       </footer>
