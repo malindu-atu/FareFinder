@@ -1,6 +1,8 @@
 import { useState, useCallback } from 'react';
 import LocationInput from './components/LocationInput';
 import FareCard from './components/FareCard';
+import RouteMap from './components/RouteMap';
+import RouteInfo from './components/RouteInfo';
 import { fetchFares } from './services/api';
 
 export default function App() {
@@ -9,6 +11,21 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [fares, setFares] = useState(null);
   const [error, setError] = useState(null);
+  const [routeInfo, setRouteInfo] = useState(null);
+  const [showMap, setShowMap] = useState(false);
+
+  const handlePickupSelected = useCallback((place) => {
+    setPickup(place);
+    setFares(null);
+    setRouteInfo(null);
+  }, []);
+
+  const handleDropoffSelected = useCallback((place) => {
+    setDropoff(place);
+    setFares(null);
+    setRouteInfo(null);
+    setShowMap(true);
+  }, []);
 
   const handleCompare = async () => {
     if (!pickup || !dropoff) return;
@@ -33,16 +50,23 @@ export default function App() {
 
   const canCompare = pickup && dropoff && !loading;
 
+  // Figure out which provider is cheaper based on lowest min_fare
+  const uberMin = fares?.uber?.data?.[0]?.min_fare ?? Infinity;
+  const pickmeMin = fares?.pickme?.data?.[0]?.min_fare ?? Infinity;
+  const uberIsCheaper = uberMin < pickmeMin;
+  const pickmeIsCheaper = pickmeMin < uberMin;
+
   return (
     <div className="min-h-screen flex flex-col" style={{ background: 'var(--bg)' }}>
 
       {/* Header */}
-      <header className="px-6 py-5 border-b border-[var(--border)] flex items-center justify-between">
+      <header className="px-6 py-4 border-b border-[var(--border)] flex items-center justify-between sticky top-0 z-10 backdrop-blur-sm"
+        style={{ background: 'rgba(10,10,10,0.85)' }}>
         <div>
           <h1 className="font-display font-extrabold text-2xl tracking-tight">
             Fare<span style={{ color: 'var(--pickme)' }}>Finder</span>
           </h1>
-          <p className="text-xs text-[var(--muted)] mt-0.5">Live fare comparison · Sri Lanka</p>
+          <p className="text-xs text-[var(--muted)]">Live fare comparison · Sri Lanka</p>
         </div>
         <div className="flex items-center gap-2 text-xs text-[var(--muted)]">
           <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse inline-block" />
@@ -51,10 +75,10 @@ export default function App() {
       </header>
 
       {/* Main */}
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-10 flex flex-col gap-8">
+      <main className="flex-1 max-w-3xl w-full mx-auto px-4 py-8 flex flex-col gap-6">
 
-        {/* Search Box */}
-        <div className="rounded-2xl border border-[var(--border)] p-6 flex flex-col gap-4"
+        {/* Search Card */}
+        <div className="rounded-2xl border border-[var(--border)] p-5 flex flex-col gap-4"
           style={{ background: 'var(--surface)' }}>
           <h2 className="font-display font-bold text-lg">Where are you going?</h2>
 
@@ -62,15 +86,13 @@ export default function App() {
             label="Pickup"
             placeholder="Enter pickup location"
             value={pickup}
-            onPlaceSelected={setPickup}
+            onPlaceSelected={handlePickupSelected}
             icon="📍"
           />
 
           <div className="flex items-center gap-3">
             <div className="flex-1 h-px bg-[var(--border)]" />
-            <div className="w-7 h-7 rounded-full border border-[var(--border)] flex items-center justify-center text-xs text-[var(--muted)]">
-              ↕
-            </div>
+            <div className="w-7 h-7 rounded-full border border-[var(--border)] flex items-center justify-center text-xs text-[var(--muted)]">↕</div>
             <div className="flex-1 h-px bg-[var(--border)]" />
           </div>
 
@@ -78,29 +100,74 @@ export default function App() {
             label="Dropoff"
             placeholder="Enter dropoff location"
             value={dropoff}
-            onPlaceSelected={setDropoff}
+            onPlaceSelected={handleDropoffSelected}
             icon="🏁"
           />
 
           <button
             onClick={handleCompare}
             disabled={!canCompare}
-            className="w-full py-4 rounded-xl font-display font-bold text-base tracking-wide transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-full py-4 rounded-xl font-display font-bold text-base tracking-wide transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
             style={{
               background: canCompare ? 'var(--pickme)' : 'var(--border)',
               color: canCompare ? '#fff' : 'var(--muted)'
             }}
           >
-            {loading ? 'Fetching live fares...' : 'Find Fares →'}
+            {loading ? (
+              <span className="flex items-center justify-center gap-2">
+                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                Finding best fares...
+              </span>
+            ) : 'Find Fares →'}
           </button>
         </div>
 
+        {/* Route Map — shows as soon as dropoff is selected */}
+        {showMap && pickup && dropoff && (
+          <div className="flex flex-col gap-3 animate-fadeIn">
+            <RouteMap
+              pickup={pickup}
+              dropoff={dropoff}
+              onRouteInfo={setRouteInfo}
+            />
+            <RouteInfo routeInfo={routeInfo} pickup={pickup} dropoff={dropoff} />
+          </div>
+        )}
+
         {/* Results */}
         {(loading || fares) && (
-          <div>
-            <h2 className="font-display font-bold text-lg mb-4">
-              {loading ? 'Finding best fares...' : 'Live Fare Comparison'}
-            </h2>
+          <div className="flex flex-col gap-4 animate-fadeIn">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg">
+                {loading ? 'Finding best fares...' : 'Live Fare Comparison'}
+              </h2>
+              {!loading && fares && (
+                <span className="text-xs text-[var(--muted)]">
+                  {new Date().toLocaleTimeString('en-LK', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              )}
+            </div>
+
+            {/* Summary banner */}
+            {!loading && fares && (uberIsCheaper || pickmeIsCheaper) && (
+              <div
+                className="px-4 py-3 rounded-xl text-sm animate-fadeIn"
+                style={{
+                  background: uberIsCheaper ? '#ffffff0d' : '#FF6B0015',
+                  border: `1px solid ${uberIsCheaper ? '#ffffff18' : '#FF6B0030'}`
+                }}
+              >
+                <span className="font-medium" style={{ color: uberIsCheaper ? '#fff' : 'var(--pickme)' }}>
+                  {uberIsCheaper ? '🚗 Uber' : '🛺 PickMe'}
+                </span>
+                <span className="text-[var(--muted)]"> is cheaper by </span>
+                <span className="font-medium text-[var(--text)]">
+                  Rs. {Math.abs(uberMin - pickmeMin).toLocaleString()}
+                </span>
+                <span className="text-[var(--muted)]"> on the base fare</span>
+              </div>
+            )}
+
             <div className="flex flex-col md:flex-row gap-4">
               <FareCard
                 provider="Uber"
@@ -109,6 +176,7 @@ export default function App() {
                 error={fares?.uber?.error}
                 accentColor="#ffffff"
                 logo="🚗"
+                isCheaper={uberIsCheaper}
               />
               <FareCard
                 provider="PickMe"
@@ -117,13 +185,14 @@ export default function App() {
                 error={fares?.pickme?.error}
                 accentColor="#FF6B00"
                 logo="🛺"
+                isCheaper={pickmeIsCheaper}
               />
             </div>
           </div>
         )}
 
         {error && (
-          <div className="text-center text-sm text-red-400 py-4">{error}</div>
+          <div className="text-center text-sm text-red-400 py-4 animate-fadeIn">{error}</div>
         )}
 
       </main>
